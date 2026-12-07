@@ -3,7 +3,6 @@ package com.nevarielle.happyghastpet;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.potion.PotionEffectType;
 
 import java.util.List;
 import java.util.Locale;
@@ -63,7 +62,7 @@ public final class ConfigValidator {
                 plugin.getLogger().warning("Missing type in " + levelPath + ".passenger-effects.");
                 continue;
             }
-            if (PotionEffectType.getByName(typeValue.toString()) == null) {
+            if (ConfiguredEffect.resolveType(typeValue.toString()) == null) {
                 plugin.getLogger().warning("Unknown potion effect in " + levelPath + ".passenger-effects: " + typeValue);
             }
             warnIfNegative(plugin, levelPath + ".passenger-effects.duration-ticks", effect.get("duration-ticks"));

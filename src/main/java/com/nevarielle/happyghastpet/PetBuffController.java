@@ -4,15 +4,16 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.HappyGhast;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 public final class PetBuffController {
     private final PetConfig config;
-    // key: petId:passengerUuid:effectName -> last applied millis
-    private final Map<String, Long> lastPotionEffects = new HashMap<>();
+    private final Map<EffectKey, Long> lastPotionEffects = new HashMap<>();
 
     public PetBuffController(PetConfig config) {
         this.config = config;
@@ -29,7 +30,7 @@ public final class PetBuffController {
                 continue;
             }
             for (ConfiguredEffect effect : effects) {
-                String key = pet.petId() + ":" + living.getUniqueId() + ":" + effect.type().getKey().value();
+                EffectKey key = new EffectKey(pet.petId(), living.getUniqueId(), effect.type());
                 long periodMillis = Math.max(1, effect.periodTicks()) * 50L;
                 long previous = lastPotionEffects.getOrDefault(key, 0L);
                 if (now - previous < periodMillis) {
@@ -49,10 +50,13 @@ public final class PetBuffController {
     }
 
     public void clear(PetRecord pet) {
-        lastPotionEffects.keySet().removeIf(key -> key.startsWith(pet.petId().toString() + ":"));
+        lastPotionEffects.keySet().removeIf(key -> key.petId().equals(pet.petId()));
     }
 
     public void clearAll() {
         lastPotionEffects.clear();
+    }
+
+    private record EffectKey(UUID petId, UUID passengerId, PotionEffectType type) {
     }
 }

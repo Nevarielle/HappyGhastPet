@@ -9,17 +9,13 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 
-public final class HappyGhastPetPlugin extends JavaPlugin {
+public class HappyGhastPetPlugin extends JavaPlugin {
     private PetRepository repository;
+    private PetDiary diary;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        if (!isCompatiblePaperVersion()) {
-            getLogger().severe("HappyGhastPet requires Paper 1.21.6 or newer: org.bukkit.entity.HappyGhast is missing.");
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
         ConfigValidator.validate(this);
         Messages messages = new Messages(this);
 
@@ -37,15 +33,18 @@ public final class HappyGhastPetPlugin extends JavaPlugin {
         PetService petService = new PetService(this, repository, messages);
         PetStorageManager storageManager = new PetStorageManager(petService);
         PetMenu petMenu = new PetMenu(petService, storageManager);
+        diary = new PetDiary(this, petService, petMenu);
         GhastPetCommand command = new GhastPetCommand(petService, petMenu);
         PluginCommand pluginCommand = getCommand("ghastpet");
         if (pluginCommand != null) {
             pluginCommand.setExecutor(command);
             pluginCommand.setTabCompleter(command);
         }
-        getServer().getPluginManager().registerEvents(new GhastPetListener(petService, storageManager), this);
+        getServer().getPluginManager().registerEvents(new GhastPetListener(petService, storageManager, petMenu, diary), this);
         getServer().getPluginManager().registerEvents(petMenu, this);
         getServer().getPluginManager().registerEvents(storageManager, this);
+        getServer().getPluginManager().registerEvents(diary, this);
+        diary.registerRecipe();
 
         int buffPeriod = Math.max(1, getConfig().getInt("tick-period-ticks", 40));
         getServer().getScheduler().runTaskTimer(this, petService::tickRidingBuffs, buffPeriod, buffPeriod);
@@ -55,17 +54,11 @@ public final class HappyGhastPetPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (diary != null) {
+            diary.unregisterRecipe();
+        }
         if (repository != null) {
             repository.close();
-        }
-    }
-
-    private boolean isCompatiblePaperVersion() {
-        try {
-            Class.forName("org.bukkit.entity.HappyGhast");
-            return true;
-        } catch (ClassNotFoundException exception) {
-            return false;
         }
     }
 

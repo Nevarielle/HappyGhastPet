@@ -18,11 +18,15 @@ import java.util.Optional;
 public final class GhastPetListener implements Listener {
     private final PetService service;
     private final PetStorageManager storageManager;
+    private final PetMenu menu;
+    private final PetDiary diary;
     private final Messages messages;
 
-    public GhastPetListener(PetService service, PetStorageManager storageManager) {
+    public GhastPetListener(PetService service, PetStorageManager storageManager, PetMenu menu, PetDiary diary) {
         this.service = service;
         this.storageManager = storageManager;
+        this.menu = menu;
+        this.diary = diary;
         this.messages = service.messages();
     }
 
@@ -66,30 +70,51 @@ public final class GhastPetListener implements Listener {
 
     /**
      * Interaction model:
-     *   Shift + right-click -> open the pet's chest inventory (owner only)
+     *   Sneak + interact -> open the pet's menu (owner only)
+     *   diary + interact -> tame an unclaimed ghast or open its owner's menu
      *   right-click with food -> feed
      *   right-click otherwise -> vanilla (mount)
      */
     @EventHandler(ignoreCancelled = true, priority = EventPriority.HIGH)
     public void onInteract(PlayerInteractEntityEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) {
+            // Geyser may forward both hands for one interaction, even after the menu opens.
+            if (event.getRightClicked() instanceof HappyGhast
+                    && (diary.isDiary(event.getPlayer().getInventory().getItemInMainHand())
+                    || menu.isPluginMenuOpen(event.getPlayer()))) {
+                event.setCancelled(true);
+            }
             return;
         }
         if (!(event.getRightClicked() instanceof HappyGhast ghast)) {
             return;
         }
         Player player = event.getPlayer();
+        ItemStack hand = player.getInventory().getItem(EquipmentSlot.HAND);
+        if (diary.isDiary(hand)) {
+            event.setCancelled(true);
+            diary.interactWithGhast(player, ghast);
+            return;
+        }
         Optional<PetRecord> pet = service.petFromEntity(ghast);
 
         if (player.isSneaking()) {
             if (pet.isPresent() && pet.get().ownerUuid().equals(player.getUniqueId())) {
                 event.setCancelled(true);
-                storageManager.open(player, pet.get());
+                if (!player.hasPermission("happyghastpet.use")) {
+                    messages.send(player, "common.no-permission");
+                    return;
+                }
+                try {
+                    menu.openPet(player, pet.get().petId());
+                } catch (SQLException exception) {
+                    messages.send(player, "menu.db-error");
+                    service.logAction(player.getName(), "open_menu", "sql_error=" + exception.getMessage());
+                }
             }
             return;
         }
 
-        ItemStack hand = player.getInventory().getItem(EquipmentSlot.HAND);
         try {
             if (service.feed(player, ghast, hand)) {
                 event.setCancelled(true);

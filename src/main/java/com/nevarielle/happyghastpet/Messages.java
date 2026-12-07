@@ -9,6 +9,10 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Loads and renders all player-facing text from messages.yml.
@@ -30,11 +34,23 @@ public final class Messages {
             plugin.saveResource("messages.yml", false);
         }
         config = YamlConfiguration.loadConfiguration(file);
+        // Existing servers keep their translations; newly added keys use bundled defaults.
+        try (InputStream defaults = plugin.getResource("messages.yml")) {
+            if (defaults != null) {
+                config.setDefaults(YamlConfiguration.loadConfiguration(
+                        new InputStreamReader(defaults, StandardCharsets.UTF_8)));
+            }
+        } catch (IOException exception) {
+            plugin.getLogger().warning("Could not load default messages: " + exception.getMessage());
+        }
     }
 
     /** Raw string with placeholders applied, '&' color codes intact. */
     public String raw(String path, Object... placeholders) {
-        String value = config.getString(path, path);
+        String value = config.getString(path);
+        if (value == null) {
+            value = path;
+        }
         value = value.replace("{prefix}", config.getString("prefix", ""));
         for (int i = 0; i + 1 < placeholders.length; i += 2) {
             value = value.replace("{" + placeholders[i] + "}", String.valueOf(placeholders[i + 1]));

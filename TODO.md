@@ -58,8 +58,8 @@ breeding:
 
 ## Smaller improvements
 
-- Cache the level/buff model on reload instead of calling `getConfig()` every tick.
-- Pet sorting and pagination in the GUI when the per-player limit exceeds 9.
+- Cache the remaining level settings on reload instead of reading `getConfig()` repeatedly (passenger effects are already cached).
+- Pet sorting in the GUI.
 - Pet chest size that grows with level (careful: never drop items when shrinking).
 - Optional flight-time XP with its own daily cap.
 - Varied-feeding bonus: 3+ different items in one day grant a small XP multiplier.

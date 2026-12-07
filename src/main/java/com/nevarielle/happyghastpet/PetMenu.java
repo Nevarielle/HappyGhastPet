@@ -8,10 +8,13 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.Sound;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.HappyGhast;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -48,29 +51,83 @@ public final class PetMenu implements Listener {
     public void open(Player player) throws SQLException {
         List<PetRecord> pets = service.petsOwnedBy(player.getUniqueId());
         if (pets.isEmpty()) {
-            messages.send(player, "common.pets-none");
+            openEmpty(player);
             return;
         }
         openPet(player, pets.get(0).petId());
     }
 
     public void openPet(Player player, UUID selectedPetId) throws SQLException {
+        openPet(player, selectedPetId, -1);
+    }
+
+    private void openPet(Player player, UUID selectedPetId, int requestedPage) throws SQLException {
         List<PetRecord> pets = service.petsOwnedBy(player.getUniqueId());
         if (pets.isEmpty()) {
-            messages.send(player, "common.pets-none");
+            openEmpty(player);
             return;
         }
         PetRecord selected = pets.stream()
                 .filter(pet -> pet.petId().equals(selectedPetId))
                 .findFirst()
                 .orElse(pets.get(0));
+        int selectedIndex = pets.indexOf(selected);
+        int lastPage = (pets.size() - 1) / TOP_PET_SLOTS.length;
+        int page = requestedPage < 0 ? selectedIndex / TOP_PET_SLOTS.length
+                : Math.max(0, Math.min(lastPage, requestedPage));
 
-        PetMenuHolder holder = new PetMenuHolder(player.getUniqueId(), selected.petId());
+        PetMenuHolder holder = new PetMenuHolder(player.getUniqueId(), selected.petId(), page);
         Inventory inventory = Bukkit.createInventory(holder, 45,
                 Component.text("Гаст: ").append(legacy.deserialize(selected.name())));
         holder.inventory(inventory);
         renderPetTabs(inventory, holder, pets, selected.petId());
         renderControls(inventory, holder, selected);
+        if (page > 0) {
+            setAction(inventory, holder, 36, MenuAction.PREVIOUS_PAGE,
+                    button(Material.ARROW, ChatColor.YELLOW + "Предыдущие питомцы", List.of()));
+        }
+        if (page < lastPage) {
+            setAction(inventory, holder, 44, MenuAction.NEXT_PAGE,
+                    button(Material.ARROW, ChatColor.YELLOW + "Следующие питомцы", List.of()));
+        }
+        player.openInventory(inventory);
+    }
+
+    private void openEmpty(Player player) {
+        EmptyPetMenuHolder holder = new EmptyPetMenuHolder(player.getUniqueId());
+        Inventory inventory = Bukkit.createInventory(holder, 27, Component.text("Мои гасты"));
+        holder.inventory(inventory);
+        inventory.setItem(13, button(Material.WRITABLE_BOOK, ChatColor.AQUA + "Пока нет питомцев", List.of(
+                ChatColor.GRAY + "Возьми дневник и используй его на взрослом гасте.",
+                ChatColor.GRAY + "Затем подтверди приручение."
+        )));
+        inventory.setItem(22, button(Material.BARRIER, ChatColor.RED + "Закрыть", List.of()));
+        player.openInventory(inventory);
+    }
+
+    public boolean isPluginMenuOpen(Player player) {
+        Inventory top = player.getOpenInventory().getTopInventory();
+        InventoryHolder holder = top == null ? null : top.getHolder();
+        return holder instanceof PetMenuHolder || holder instanceof ConfirmHolder
+                || holder instanceof TameConfirmHolder || holder instanceof EmptyPetMenuHolder;
+    }
+
+    public void openTameConfirmation(Player player, HappyGhast ghast) {
+        try {
+            service.validateDiaryTame(player, ghast);
+        } catch (PetException exception) {
+            messages.send(player, exception.key(), exception.placeholders());
+            return;
+        }
+        TameConfirmHolder holder = new TameConfirmHolder(player.getUniqueId(), ghast.getUniqueId());
+        Inventory inventory = Bukkit.createInventory(holder, 27, Component.text("Приручить гаста?"));
+        holder.inventory(inventory);
+        inventory.setItem(13, button(Material.GHAST_TEAR, ChatColor.AQUA + "Приручить гаста?", List.of(
+                ChatColor.GRAY + "Гаст станет твоим питомцем.",
+                ChatColor.GRAY + "Лимит питомцев будет проверен при подтверждении."
+        )));
+        inventory.setItem(11, button(Material.RED_STAINED_GLASS_PANE, ChatColor.RED + "Отмена", List.of()));
+        inventory.setItem(15, button(Material.LIME_STAINED_GLASS_PANE, ChatColor.GREEN + "Приручить", List.of()));
         player.openInventory(inventory);
     }
 
@@ -89,36 +146,76 @@ public final class PetMenu implements Listener {
     @EventHandler
     public void onClick(InventoryClickEvent event) {
         InventoryHolder rawHolder = event.getInventory().getHolder();
-        if (rawHolder instanceof ConfirmHolder confirmHolder) {
-            event.setCancelled(true);
-            if (event.getWhoClicked() instanceof Player player) {
-                handleConfirmClick(player, confirmHolder, event.getRawSlot());
-            }
-            return;
-        }
-        if (!(rawHolder instanceof PetMenuHolder holder)) {
+        if (!(rawHolder instanceof PetMenuHolder || rawHolder instanceof ConfirmHolder
+                || rawHolder instanceof TameConfirmHolder || rawHolder instanceof EmptyPetMenuHolder)) {
             return;
         }
         event.setCancelled(true);
         if (!(event.getWhoClicked() instanceof Player player)) {
             return;
         }
+        int slot = event.getRawSlot();
+        // Bukkit requires inventory transitions to happen after the click has completed.
+        service.runMainThread(() -> handleMenuClick(player, rawHolder, slot));
+    }
+
+    @EventHandler
+    public void onDrag(InventoryDragEvent event) {
+        InventoryHolder holder = event.getInventory().getHolder();
+        if (holder instanceof PetMenuHolder || holder instanceof ConfirmHolder
+                || holder instanceof TameConfirmHolder || holder instanceof EmptyPetMenuHolder) {
+            event.setCancelled(true);
+        }
+    }
+
+    private void handleMenuClick(Player player, InventoryHolder rawHolder, int slot) {
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (!player.isOnline() || top == null || top.getHolder() != rawHolder) {
+            return;
+        }
+        if (!player.hasPermission("happyghastpet.use")) {
+            player.closeInventory();
+            messages.send(player, "common.no-permission");
+            return;
+        }
+        if (rawHolder instanceof TameConfirmHolder holder) {
+            handleTameClick(player, holder, slot);
+            return;
+        }
+        if (rawHolder instanceof EmptyPetMenuHolder holder) {
+            if (holder.ownerUuid().equals(player.getUniqueId()) && slot == 22) {
+                player.closeInventory();
+            }
+            return;
+        }
+        if (rawHolder instanceof ConfirmHolder holder) {
+            if (holder.ownerUuid().equals(player.getUniqueId())) {
+                handleConfirmClick(player, holder, slot);
+            }
+            return;
+        }
+        PetMenuHolder holder = (PetMenuHolder) rawHolder;
         if (!holder.ownerUuid().equals(player.getUniqueId())) {
             player.closeInventory();
             return;
         }
 
-        UUID petId = holder.petAt(event.getRawSlot());
+        UUID petId = holder.petAt(slot);
         if (petId != null) {
             tryOpen(player, petId);
             return;
         }
 
-        MenuAction action = holder.actionAt(event.getRawSlot());
+        MenuAction action = holder.actionAt(slot);
         if (action == null) {
             return;
         }
         try {
+            if (action == MenuAction.PREVIOUS_PAGE || action == MenuAction.NEXT_PAGE) {
+                int delta = action == MenuAction.PREVIOUS_PAGE ? -1 : 1;
+                openPet(player, holder.selectedPetId(), holder.page() + delta);
+                return;
+            }
             Optional<PetRecord> selected = service.petById(holder.selectedPetId());
             if (selected.isEmpty() || !selected.get().ownerUuid().equals(player.getUniqueId())) {
                 player.closeInventory();
@@ -264,6 +361,40 @@ public final class PetMenu implements Listener {
         }
     }
 
+    private void handleTameClick(Player player, TameConfirmHolder holder, int rawSlot) {
+        if (!holder.ownerUuid().equals(player.getUniqueId())) {
+            player.closeInventory();
+            return;
+        }
+        if (rawSlot == 11) {
+            player.closeInventory();
+            return;
+        }
+        if (rawSlot != 15) {
+            return;
+        }
+        try {
+            Entity entity = Bukkit.getEntity(holder.ghastUuid());
+            if (!(entity instanceof HappyGhast ghast)) {
+                throw new PetException("tame.no-longer-near");
+            }
+            service.validateDiaryTame(player, ghast);
+            PetRecord pet = service.tame(player, ghast);
+            messages.send(player, "tame.success", "name", pet.name(), "id", pet.petId());
+            if (service.petsOwnedBy(player.getUniqueId()).size() == 1) {
+                messages.sendList(player, "help.onboarding");
+            }
+            openPet(player, pet.petId());
+        } catch (PetException exception) {
+            player.closeInventory();
+            messages.send(player, exception.key(), exception.placeholders());
+        } catch (SQLException exception) {
+            player.closeInventory();
+            messages.send(player, "common.db-error");
+            service.logAction(player.getName(), "tame_diary", "sql_error=" + exception.getMessage());
+        }
+    }
+
     private void performUpgrade(Player player, PetRecord pet) throws SQLException {
         if (!service.upgrade(pet)) {
             messages.send(player, "upgrade.not-enough-exp",
@@ -286,8 +417,9 @@ public final class PetMenu implements Listener {
     }
 
     private void renderPetTabs(Inventory inventory, PetMenuHolder holder, List<PetRecord> pets, UUID selectedPetId) throws SQLException {
-        for (int i = 0; i < pets.size() && i < TOP_PET_SLOTS.length; i++) {
-            PetRecord pet = pets.get(i);
+        int first = holder.page() * TOP_PET_SLOTS.length;
+        for (int i = 0; i < TOP_PET_SLOTS.length && first + i < pets.size(); i++) {
+            PetRecord pet = pets.get(first + i);
             service.resetDailyCapIfNeeded(pet);
             int slot = TOP_PET_SLOTS[i];
             holder.petAt(slot, pet.petId());
@@ -402,7 +534,7 @@ public final class PetMenu implements Listener {
     private ItemStack storageItem() {
         return button(Material.CHEST, ChatColor.GOLD + "Сундук питомца", List.of(
                 ChatColor.GRAY + "Личное хранилище гаста (" + service.storageSize() + " слотов).",
-                ChatColor.GRAY + "Также: Shift+ПКМ по гасту.",
+                ChatColor.GRAY + "Доступно, когда питомец рядом.",
                 ChatColor.GREEN + "Клик: открыть."
         ));
     }
@@ -630,19 +762,23 @@ public final class PetMenu implements Listener {
         STORAGE,
         HARNESS,
         RENAME,
-        BACK
+        BACK,
+        PREVIOUS_PAGE,
+        NEXT_PAGE
     }
 
     private static final class PetMenuHolder implements InventoryHolder {
         private final UUID ownerUuid;
         private final UUID selectedPetId;
+        private final int page;
         private final Map<Integer, UUID> petsBySlot = new HashMap<>();
         private final Map<Integer, MenuAction> actionsBySlot = new HashMap<>();
         private Inventory inventory;
 
-        private PetMenuHolder(UUID ownerUuid, UUID selectedPetId) {
+        private PetMenuHolder(UUID ownerUuid, UUID selectedPetId, int page) {
             this.ownerUuid = ownerUuid;
             this.selectedPetId = selectedPetId;
+            this.page = page;
         }
 
         @Override
@@ -660,6 +796,10 @@ public final class PetMenu implements Listener {
 
         private UUID selectedPetId() {
             return selectedPetId;
+        }
+
+        private int page() {
+            return page;
         }
 
         private void petAt(int slot, UUID petId) {
@@ -700,12 +840,66 @@ public final class PetMenu implements Listener {
             this.inventory = inventory;
         }
 
+        private UUID ownerUuid() {
+            return ownerUuid;
+        }
+
         private UUID petId() {
             return petId;
         }
 
         private MenuAction action() {
             return action;
+        }
+    }
+
+    private static final class TameConfirmHolder implements InventoryHolder {
+        private final UUID ownerUuid;
+        private final UUID ghastUuid;
+        private Inventory inventory;
+
+        private TameConfirmHolder(UUID ownerUuid, UUID ghastUuid) {
+            this.ownerUuid = ownerUuid;
+            this.ghastUuid = ghastUuid;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+
+        private void inventory(Inventory inventory) {
+            this.inventory = inventory;
+        }
+
+        private UUID ownerUuid() {
+            return ownerUuid;
+        }
+
+        private UUID ghastUuid() {
+            return ghastUuid;
+        }
+    }
+
+    private static final class EmptyPetMenuHolder implements InventoryHolder {
+        private final UUID ownerUuid;
+        private Inventory inventory;
+
+        private EmptyPetMenuHolder(UUID ownerUuid) {
+            this.ownerUuid = ownerUuid;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+
+        private void inventory(Inventory inventory) {
+            this.inventory = inventory;
+        }
+
+        private UUID ownerUuid() {
+            return ownerUuid;
         }
     }
 }

@@ -7,12 +7,14 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class PetConfig {
     private final JavaPlugin plugin;
+    private final Map<Integer, List<ConfiguredEffect>> passengerEffectsByLevel = new HashMap<>();
 
     public PetConfig(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -186,7 +188,15 @@ public final class PetConfig {
     }
 
     public List<ConfiguredEffect> passengerEffects(int level) {
-        List<ConfiguredEffect> effects = new ArrayList<>();
+        return passengerEffectsByLevel.computeIfAbsent(level, this::loadPassengerEffects);
+    }
+
+    public void clearCachedEffects() {
+        passengerEffectsByLevel.clear();
+    }
+
+    private List<ConfiguredEffect> loadPassengerEffects(int level) {
+        Map<PotionEffectType, ConfiguredEffect> effects = new LinkedHashMap<>();
         for (int current = 1; current <= level; current++) {
             List<Map<?, ?>> maps = plugin.getConfig().getMapList("levels." + current + ".passenger-effects");
             for (Map<?, ?> map : maps) {
@@ -194,18 +204,20 @@ public final class PetConfig {
                 if (typeValue == null) {
                     continue;
                 }
-                PotionEffectType type = PotionEffectType.getByName(typeValue.toString());
+                PotionEffectType type = ConfiguredEffect.resolveType(typeValue.toString());
                 if (type == null) {
-                    plugin.getLogger().warning("Unknown potion effect in levels." + current + ".passenger-effects: " + typeValue);
                     continue;
                 }
                 int durationTicks = intValue(map.get("duration-ticks"), 40);
                 int amplifier = intValue(map.get("amplifier"), 0);
                 int periodTicks = intValue(map.get("period-ticks"), Math.max(1, durationTicks / 2));
-                effects.add(new ConfiguredEffect(type, durationTicks, amplifier, periodTicks));
+                ConfiguredEffect effect = new ConfiguredEffect(type, durationTicks, amplifier, periodTicks);
+                // An effect unlocked again at a higher level replaces a weaker one.
+                effects.merge(type, effect, (previous, next) ->
+                        next.amplifier() > previous.amplifier() ? next : previous);
             }
         }
-        return effects;
+        return List.copyOf(effects.values());
     }
 
     /** Readable, deduplicated list of passenger buffs active at the given level (e.g. "Скорость II"). */

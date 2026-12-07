@@ -267,6 +267,35 @@ public final class PetService {
         return Optional.empty();
     }
 
+    /** Target a ghast with the diary even when the client sends an item-use rather than entity-use event. */
+    public Optional<HappyGhast> targetDiaryGhast(Player player) {
+        RayTraceResult result = player.getWorld().rayTraceEntities(
+                player.getEyeLocation(), player.getEyeLocation().getDirection(),
+                config.targetDistance(), 0.6, entity -> entity instanceof HappyGhast);
+        if (result != null && result.getHitEntity() instanceof HappyGhast ghast && player.hasLineOfSight(ghast)) {
+            return Optional.of(ghast);
+        }
+        return Optional.empty();
+    }
+
+    public void validateDiaryTame(Player player, HappyGhast ghast) {
+        if (!player.hasPermission("happyghastpet.use")) {
+            throw new PetException("common.no-permission");
+        }
+        double distance = Math.max(0.0, config.targetDistance());
+        if (!ghast.isValid() || ghast.isDead() || !player.getWorld().equals(ghast.getWorld())
+                || ghast.getLocation().distanceSquared(player.getLocation()) > distance * distance
+                || !player.hasLineOfSight(ghast)) {
+            throw new PetException("tame.no-longer-near");
+        }
+        if (!ghast.isAdult()) {
+            throw new PetException("tame.not-adult");
+        }
+        if (readPetId(ghast).isPresent()) {
+            throw new PetException("tame.already-pet");
+        }
+    }
+
     public boolean canRide(PetRecord pet, Player player) {
         if (pet.ownerUuid().equals(player.getUniqueId())) {
             return true;
@@ -309,6 +338,7 @@ public final class PetService {
         plugin.reloadConfig();
         messages.reload();
         ConfigValidator.validate(plugin);
+        config.clearCachedEffects();
         buffController.clearAll();
         soundController.clearAll();
         for (World world : Bukkit.getWorlds()) {

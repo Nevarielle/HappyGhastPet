@@ -2,17 +2,32 @@
 
 A [Paper](https://papermc.io/) plugin that lets players tame and upgrade **Happy Ghasts** as persistent pets — complete with a levelling system, inventory GUI, rideable mechanics, and SQLite storage.
 
-> Requires **Paper 1.21.6+**. Happy Ghast was added in Minecraft 1.21.6; Spigot is not supported.
+> Requires **Paper 26.3** and **Java 25**. Spigot and Folia are not supported.
+
+---
+
+## Быстрый старт
+
+1. Скрафти **дневник гастов** из обычной книги и снежка в любой сетке крафта.
+2. Возьми дневник в основную руку, используй его на взрослом неприручённом счастливом гасте
+   и подтверди приручение в меню.
+3. Чтобы управлять гастом рядом, присядь и взаимодействуй с ним. В меню доступен его сундук.
+4. Чтобы открыть меню издалека, используй дневник, не целясь в гаста. В меню можно выбрать
+   питомца, призвать или воскресить его при соблюдении условий сервера.
+
+Дневник многоразовый и открывает питомцев игрока, который его использует. Имя питомца пока
+вводится в чат, а доступ других игроков к поездке настраивается командами `/gh trust` и
+`/gh untrust`. Для Bedrock через Geyser работу меню и управления стоит проверить на своём клиенте.
 
 ---
 
 ## Features
 
-- **Taming** — claim a wild Happy Ghast as your pet with a single command
+- **Taming** — use a Ghast Diary on a nearby adult wild Happy Ghast and confirm, or use a command
 - **Levelling** — 15 levels unlocked by feeding; each level raises speed, health, and unlocks passenger potion effects (Slow Falling → Speed I → Fire Resistance → Regeneration → Speed II)
 - **Rideable** — mount and fly; speed scales with level and stays within anti-cheat-safe limits
-- **GUI management** — per-pet panel to feed, rename, summon, resurrect, trust players, or release the pet
-- **Pet inventory** — a built-in chest (27 slots by default) opened via Shift+Right-click
+- **GUI management** — per-pet panel for summoning, resurrection, upgrades, storage, naming, and harness appearance
+- **Pet inventory** — a built-in chest (27 slots by default), accessible from the pet's menu while nearby
 - **Resurrection** — revive a dead pet using a soul campfire ritual
 - **Trust system** — share ride access with specific players
 - **Harness colours** — recolour your ghast's harness (16 colours) from the GUI, purely cosmetic
@@ -27,8 +42,8 @@ A [Paper](https://papermc.io/) plugin that lets players tame and upgrade **Happy
 
 | | Version |
 |---|---|
-| Java | 21+ |
-| Paper (or compatible fork) | 1.21.6+ |
+| Java | 25 |
+| Paper | 26.3 |
 
 ---
 
@@ -42,6 +57,24 @@ A [Paper](https://papermc.io/) plugin that lets players tame and upgrade **Happy
 ---
 
 ## Commands
+
+### Playing without commands
+
+Craft a **Ghast Diary** using one book and one snowball in any crafting grid. The recipe is
+unlocked automatically for players with `happyghastpet.use`; a lost diary can be crafted again.
+It is a marked Book and Quill, uses no custom resource pack, and opens only the current player's pets.
+
+- Use the diary on a nearby adult, unclaimed Happy Ghast and confirm to tame it. If an entity
+  interaction is unavailable on your client, aim at the ghast and use the diary.
+- Use the diary away from a ghast to open your pets' menu, including pets that are far away or dead.
+  Use the arrows to move between pages when you have more than nine pets.
+- Sneak and interact with your own ghast to open that pet's menu; its chest is available there.
+- Interacting normally still mounts a harnessed ghast; using configured food still feeds your pet.
+
+Summoning cooldowns, world restrictions, resurrection requirements, and the per-player pet limit
+still apply. The diary is not bound to an owner: access is checked against the player using it.
+Java commands remain available. On Geyser/Bedrock, test the actual controller interactions and
+inventory navigation with your client and server versions.
 
 Base command: `/ghastpet` (aliases: `/gh`, `/gp`, `/hgp`)
 
@@ -100,6 +133,8 @@ inventory:
 
 Feeding items, level thresholds, speed multipliers, passenger effects, and resurrection materials are all configurable. The file is fully annotated.
 
+Do not reduce `inventory.size` while pets have items in slots that would be removed: those items can be lost when the storage is saved.
+
 ### Feeding items (defaults)
 
 | Item | XP | Daily limit |
@@ -136,6 +171,8 @@ Effects are cumulative: a level-15 pet grants Slow Falling, Speed II, Fire Resis
 
 ## Building from source
 
+Install a JDK 25 and set `JAVA_HOME` to it before building.
+
 ```bash
 git clone https://github.com/Nevarielle/HappyGhastPet.git
 cd HappyGhastPet
@@ -143,7 +180,7 @@ cd HappyGhastPet
 gradlew.bat build        # Windows
 ```
 
-Output: `build/libs/HappyGhastPet-1.0.0.jar`
+Output: `build/libs/HappyGhastPet-1.1.0.jar`
 
 `sqlite-jdbc` is intentionally **not** bundled — it is fetched at server startup via `plugin.yml` libraries, so you don't need to manage it manually.
 
@@ -155,7 +192,7 @@ See [TODO.md](TODO.md) for the full list. Highlights:
 
 - **Multi-species architecture** — refactor `PetSpecies`/`PetType` model so other mobs can be added inside the same plugin
 - **Social system** — pet friendship, mood, and optional breeding (off by default)
-- **GUI improvements** — sorting, pagination, level-scaling inventory size
+- **GUI improvements** — sorting and level-scaling inventory size
 
 ---
 
